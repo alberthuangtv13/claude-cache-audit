@@ -8,6 +8,8 @@ The scanner prints counts. It does not open Claude, contact a server, read your 
 
 [Run the scanner](#run-the-scanner) | [Read the results](#read-the-results) | [Optional blocking](#optional-blocking-on-macos)
 
+**Checking ChatGPT or Codex?** [Codex Privacy Audit](https://github.com/alberthuangtv13/codex-privacy-audit) checks local Desktop build information, Codex analytics settings and optional Git workspace exposure on macOS. It cannot establish whether a diff was uploaded.
+
 ## Run the scanner
 
 Use Python 3.9.2 or newer on macOS. Prefer a supported, up-to-date Python. No packages or administrator privileges are needed. Review [audit.py](audit.py) first. From this folder, run the Desktop check.
