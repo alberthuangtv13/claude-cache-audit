@@ -108,6 +108,22 @@ class CacheTests(unittest.TestCase):
         self.add(record(url().replace("pixel?", "s.js?")))
         self.check(unreadable=1, matched=2, chat_paths=0, scripts=1)
 
+    def test_code_sessions_are_conversations_even_before_login(self):
+        for path in ("code/session_01Demo-z?view=1", "code/session_test_2/#details"):
+            address = url(page=SITE + path, user="").replace("&ui=", "")
+            self.add(record(address))
+        self.add(record(url(page=SITE + "chat/demo")))
+        self.add(record(url(page=SITE + "conversations/demo")))
+        self.check(matched=4, chat_paths=4, code_paths=2, without_ui=2, other_titles=0)
+
+    def test_code_session_boundaries(self):
+        for path in ("code", "code/new", "code/session_", "code/session_/demo",
+                     "code/session_a.fake", "docs/code/session_a", "?next=/code/session_a",
+                     "#/code/session_a", "code/session_a%2Fmore"):
+            self.add(record(url(page=SITE + path)))
+        self.add(record(url(page=SITE + "code/session_fake"), status=b"404"))
+        self.check(matched=9, chat_paths=0, code_paths=0, unverified=1)
+
     def test_unknown_path_and_changed_fields(self):
         self.add(record(TARGET + "new-format?newField=example"))
         self.add(record("https://example.org/?ref=" + TARGET))
@@ -137,6 +153,21 @@ class CacheTests(unittest.TestCase):
         self.add(record(address))
         self.add(record(url()))
         self.check(matched=2, without_ui=1, repeated_ui=0, coverage="read")
+
+    def test_device_count_is_unique_and_separate_from_repeated_accounts(self):
+        for device, users in (("a", ("1", "1", "2", "3")), ("b", ("2", "1")),
+                              ("c", ("3", "3")), ("", ("4", "5"))):
+            for user in users:
+                self.add(record(url(user=user).replace("uu=example", "uu=" + device)))
+        self.check(matched=10, shared_devices=2, repeated_ui=8)
+
+    def test_no_link_from_blank_ids_other_hosts_or_unverified_responses(self):
+        self.add(record(url(user="1")))
+        self.add(record(url(user="")))
+        self.add(record(url(user="").replace("&ui=", "")))
+        self.add(record(url(user="2", host="https://other.example/")))
+        self.add(record(url(user="3"), status=b"403"))
+        self.check(matched=4, shared_devices=0, repeated_ui=0, without_ui=2)
 
     def test_less_specific_queries(self):
         for key in ("u", "t", "S", "uu", "ua", "bk"):
@@ -198,6 +229,80 @@ class CacheTests(unittest.TestCase):
         self.assertEqual(audit.scan(self.directory, "Claude Desktop")["entries"], 1)
         self.assertEqual(audit.scan(self.directory, "Claude Desktop")["coverage"], "read")
         self.assertEqual(audit.scan(self.directory, "Chrome")["entries"], 2)
+
+    def test_browser_opt_in_and_isolation(self):
+        browsers = {"Chrome": "Google/Chrome", "Helium": "net.imput.helium",
+                    "Edge": "Microsoft Edge", "Brave": "BraveSoftware/Brave-Browser",
+                    "Chromium": "Chromium"}
+        desktop = self.root / "Library/Application Support/Claude/Cache"
+        desktop.mkdir(parents=True)
+        self.add(record(url()), desktop)
+        for browser, path in browsers.items():
+            for profile in ("Default", "Profile 2", "Other"):
+                folder = self.root / "Library/Caches" / path / profile / "Cache/Cache_Data"
+                folder.mkdir(parents=True)
+                self.add(record(url(user=browser)), folder)
+        with patch.object(audit.Path, "home", return_value=self.root):
+            code, output = run_cli("--json")
+            self.assertEqual(code, 0)
+            self.assertEqual(list(json.loads(output)), ["Claude Desktop"])
+            code, output = run_cli("--json", "--helium", "--edge", "--brave",
+                                   "--chrome", "--chromium", "--helium")
+        self.assertEqual(code, 0)
+        report = json.loads(output)
+        self.assertEqual(set(report), {"Claude Desktop", *browsers})
+        for browser in browsers:
+            self.assertEqual(report[browser]["matched"], 2)
+            self.assertEqual(report[browser]["shared_devices"], 0)
+            self.assertEqual(report[browser]["repeated_ui"], 2)
+
+    def test_compare_names_only_for_checked_sift_entries(self):
+        older = self.root / "earlier"
+        older.mkdir()
+        self.add(record(url(user="a") + "&removed=1&same=1"), older)
+        self.add(record(url(user="b") + "&same=2&" + PRIVATE + "=3"))
+        self.add(record(url(user="b") + "&same=4"))
+        self.add(record(url(host="https://example.org/") + "&ignored=1"))
+        args = ("--cache-dir", str(self.directory), "--compare-fields", str(older))
+        for flags in ((), ("--json",)):
+            code, output = run_cli(*args, *flags)
+            self.assertEqual(code, 0)
+            self.assertNotIn(PRIVATE, output)
+            self.assertNotIn(str(self.root), output)
+            self.assertNotIn(hashlib.sha256(PRIVATE.encode()).hexdigest(), output)
+            if flags:
+                result = json.loads(output)
+                self.assertEqual(result["Field comparison"],
+                                 {"added": 1, "removed": 1, "common": 8})
+                self.assertEqual(result["Selected directory"]["shared_devices"], 0)
+            else:
+                self.assertIn("added 1   removed 1   common 8", output)
+
+    def test_comparison_requires_both_sources_and_verified_evidence(self):
+        earlier = self.root / "before"
+        self.add(record(url()))
+        args = ("--compare-fields", str(earlier), "--cache-dir", str(self.directory))
+        for state in ("missing", "empty", "script", "partial"):
+            if state == "empty":
+                earlier.mkdir()
+            if state == "script":
+                self.add(record(TARGET + "js/s-122.js"), earlier)
+            if state == "partial":
+                self.add(record(url()), earlier)
+                self.add(record(url(), status=b"404"), earlier)
+            code, output = run_cli(*args, "--json")
+            self.assertEqual(code, 2)
+            self.assertNotIn("Field comparison", json.loads(output))
+            self.assertNotIn(str(earlier), output)
+
+    def test_invalid_source_combinations_never_scan(self):
+        for args in (("--helium", "--cache-dir", PRIVATE), ("--compare-fields", PRIVATE),
+                     ("--cache-dir", PRIVATE, "--compare-fields", " ")):
+            with patch.object(audit, "scan") as mocked:
+                code, output = run_cli(*args)
+                self.assertEqual(code, 2)
+                self.assertNotIn(PRIVATE, output)
+                mocked.assert_not_called()
 
     def test_mixed_cache_formats(self):
         cache = self.directory / "Cache"

@@ -15,6 +15,15 @@ if os.name != "posix" or sys.version_info < (3, 9, 2):
     sys.exit("This tool requires macOS with Python 3.9.2 or newer.")
 
 HOST = "s-cdn.anthropic.com"
+BROWSERS = {
+    "Chrome": "Google/Chrome",
+    "Helium": "net.imput.helium",
+    "Brave": "BraveSoftware/Brave-Browser",
+    "Edge": "Microsoft Edge",
+    "Chromium": "Chromium",
+}
+CHAT_PATH = re.compile(r"^/(?:chats?|conversations?)/[^/]+")
+CODE_PATH = re.compile(r"^/code/session_[A-Za-z0-9_-]+(?:/|$)")
 FIELDS = frozenset(("t", "u", "uu", "S", "ua", "bk"))
 SITE = re.compile(rb"(?:null|file://|[a-z][a-z0-9+.-]*://"
                   rb"(?:[a-z0-9_.-]+|\[[0-9a-f:]+\])(?::\d+)?)", re.I)
@@ -48,9 +57,11 @@ LABELS = {
     "matched": "  Candidates with a checked 200 and 1x1 GIF signature",
     "matched_other_hosts": "    On a different host, attribution uncertain",
     "chat_paths": "    With a conversation path",
+    "code_paths": "      Of those, Claude Code session paths",
     "other_titles": "    With an unfamiliar or blank title",
     "without_ui": "    With a missing or empty ui field",
     "repeated_ui": "    Sharing a nonempty ui value with another match",
+    "shared_devices": "    Distinct uu values associated with multiple ui values",
 }
 
 
@@ -128,6 +139,37 @@ def request_url(key):
     return parse_url(raw.decode("ascii"))
 
 
+class Observations:
+    """Private to one source and one run. Never serialize this object."""
+
+    def __init__(self, fields=None):
+        self.users = {}
+        self.devices = {}
+        self.fields = fields
+
+    def record(self, host, q, counts):
+        if self.fields is not None and host == HOST:
+            self.fields.update(hashlib.sha256(k.encode()).digest() for k in q if k)
+        user = q.get("ui", [""])[0].strip()
+        if not user:
+            counts["without_ui"] += 1
+            return
+        # Keep equality comparisons within one destination, even for unknown hosts.
+        site = hashlib.sha256(host.encode()).digest()
+        uid = hashlib.sha256(site + user.encode()).digest()
+        prior = self.users.get(uid, 0)
+        counts["repeated_ui"] += 2 if prior == 1 else int(prior > 1)
+        self.users[uid] = prior + 1
+
+        device = q["uu"][0].strip()
+        if device:
+            did = hashlib.sha256(site + device.encode()).digest()
+            first = self.devices.setdefault(did, uid)
+            if first is not None and first != uid:
+                counts["shared_devices"] += 1
+                self.devices[did] = None  # Already counted, even if another ID appears.
+
+
 def inspect(stream, counts, seen):
     header = stream.read(HEADER.size)
     magic, version, length = HEADER.unpack(header)
@@ -164,18 +206,11 @@ def inspect(stream, counts, seen):
         return
     counts["matched"] += 1
     counts["matched_other_hosts"] += int(host != HOST)
-    counts["chat_paths"] += int(bool(re.match(
-        r"^/(?:chats?|conversations?)/[^/]+", page.path)))
+    code = bool(CODE_PATH.match(page.path))
+    counts["code_paths"] += int(code)
+    counts["chat_paths"] += int(code or bool(CHAT_PATH.match(page.path)))
     counts["other_titles"] += int(q["t"][0] not in TITLES)
-    # Ephemeral equality check only. Never read account files or print identifiers.
-    user = q.get("ui", [""])[0]
-    if user:
-        digest = hashlib.sha256(host.encode() + b"\0" + user.encode()).digest()
-        prior = seen.get(digest, 0)
-        counts["repeated_ui"] += 2 if prior == 1 else int(prior > 1)
-        seen[digest] = prior + 1
-    else:
-        counts["without_ui"] += 1
+    seen.record(host, q, counts)
 
 
 def paired(fd, name):
@@ -241,10 +276,10 @@ def descend(fd, scope, counts, seen, depth=0):
             name = item.name
             if name in SKIP:
                 continue
-            if scope == "Chrome" and depth == 0:
+            if scope in BROWSERS and depth == 0:
                 if not re.fullmatch(r"Default|Profile \d+", name):
                     continue
-            elif depth == (1 if scope == "Chrome" else 0):
+            elif depth == (1 if scope in BROWSERS else 0):
                 if name not in ("Cache", "Cache.noindex", "Partitions", "Storage"):
                     continue
             try:
@@ -266,9 +301,9 @@ def descend(fd, scope, counts, seen, depth=0):
                 counts["directory_errors"] += 1
 
 
-def scan(root, scope="Selected directory"):
+def scan(root, scope="Selected directory", *, fields=None):
     counts = dict.fromkeys(LABELS, 0)
-    seen = {}
+    seen = Observations(fields)
     try:
         fd = os.open(root, DIRECTORY)
         try:
@@ -291,6 +326,20 @@ def scan(root, scope="Selected directory"):
     return counts
 
 
+def compare_fields(before, after):
+    """Compare query names on checked Sift responses. Never export a baseline."""
+    previous, current = set(), set()
+    old = scan(before, fields=previous)
+    new = scan(after, fields=current)
+    result = {"Earlier directory": old, "Selected directory": new}
+    if (old["coverage"] == new["coverage"] == "read" and previous and current):
+        result["Field comparison"] = {
+            "added": len(current - previous), "removed": len(previous - current),
+            "common": len(current & previous),
+        }
+    return result
+
+
 class QuietParser(argparse.ArgumentParser):
     def error(self, message):
         self.exit(2, "Invalid arguments. See --help.\n")
@@ -298,32 +347,48 @@ class QuietParser(argparse.ArgumentParser):
 
 def main():
     cli = QuietParser(prog="audit.py", description=__doc__, allow_abbrev=False)
-    choices = cli.add_mutually_exclusive_group()
-    choices.add_argument("--chrome", action="store_true",
-                         help="also scan local Google Chrome HTTP caches on macOS")
-    choices.add_argument("--cache-dir", metavar="DIR",
-                         help="only scan one directory containing Chromium *_0 entries")
+    for browser in BROWSERS:
+        cli.add_argument("--" + browser.lower(), dest="browsers", action="append_const",
+                         const=browser, help=f"also scan local {browser} HTTP caches")
+    cli.add_argument("--cache-dir", metavar="DIR",
+                     help="scan a directory containing Chromium *_0 entries instead")
+    cli.add_argument("--compare-fields", metavar="EARLIER_DIR",
+                     help="compare checked Sift field names with an earlier cache directory")
     cli.add_argument("--json", action="store_true", help="print aggregate counts as JSON")
     args = cli.parse_args()
-    if args.cache_dir is not None:
-        if not args.cache_dir.strip():
-            cli.error("Empty directory")
-        sources = {"Selected directory": Path(args.cache_dir)}
+    if any(p is not None and not p.strip() for p in (args.cache_dir, args.compare_fields)):
+        cli.error("Empty directory")
+    if args.cache_dir and args.browsers:
+        cli.error("Choose browser flags or --cache-dir")
+    if args.compare_fields:
+        if not args.cache_dir:
+            cli.error("Comparison requires --cache-dir")
+        report = compare_fields(Path(args.compare_fields), Path(args.cache_dir))
+    elif args.cache_dir:
+        report = {"Selected directory": scan(Path(args.cache_dir))}
     else:
         library = Path.home() / "Library"
         sources = {"Claude Desktop": library / "Application Support/Claude"}
-        if args.chrome:
-            sources["Chrome"] = library / "Caches/Google/Chrome"
-    report = {label: scan(path, label) for label, path in sources.items()}
+        for browser in args.browsers or ():
+            sources[browser] = library / "Caches" / BROWSERS[browser]
+        report = {label: scan(path, label) for label, path in sources.items()}
     if args.json:
         print(json.dumps(report, indent=2))
     else:
         for label, row in report.items():
+            if label == "Field comparison":
+                print("Checked Sift field names   |   "
+                      f"added {row['added']}   removed {row['removed']}   common {row['common']}")
+                continue
             print(f"{label}   |   coverage {row['coverage']}")
             for key, caption in LABELS.items():
                 print(f"{row[key]:6}  {caption}")
         print("Counts describe stored entries only. Zero matches cannot rule out transmission.")
-    return 2 if any(row["coverage"] != "read" for row in report.values()) else 0
+    if args.compare_fields and "Field comparison" not in report:
+        if not args.json:
+            print("Comparison unavailable. Both directories need read coverage and checked Sift matches.")
+        return 2
+    return 2 if any(row.get("coverage", "read") != "read" for row in report.values()) else 0
 
 
 if __name__ == "__main__":
