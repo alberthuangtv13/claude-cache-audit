@@ -1,4 +1,10 @@
 """Read macOS Chromium HTTP caches and return aggregate counts only. Python 3.9.2+."""
+import sys
+
+if sys.platform != "darwin":
+    print("This tool supports macOS only.", file=sys.stderr)
+    sys.exit(2)
+
 import argparse
 import hashlib
 import json
@@ -7,11 +13,10 @@ from pathlib import Path
 import re
 import stat
 import struct
-import sys
 from urllib.parse import parse_qs, urlsplit
 import zlib
 
-if os.name != "posix" or sys.version_info < (3, 9, 2):
+if sys.version_info < (3, 9, 2):
     sys.exit("This tool requires macOS with Python 3.9.2 or newer.")
 
 HOST = "s-cdn.anthropic.com"
@@ -305,7 +310,11 @@ def scan(root, scope="Selected directory", *, fields=None):
     counts = dict.fromkeys(LABELS, 0)
     seen = Observations(fields)
     try:
-        fd = os.open(root, DIRECTORY)
+        try:
+            fd = os.open(root, DIRECTORY)
+        except FileNotFoundError:
+            counts["coverage"] = "missing"
+            return counts
         try:
             if scope == "Selected directory":
                 cache_files(fd, counts, seen)
@@ -315,11 +324,11 @@ def scan(root, scope="Selected directory", *, fields=None):
             os.close(fd)
     except OSError:
         counts["directory_errors"] += 1
-    if counts["skipped"]:
+    if counts["skipped"] or counts["directory_errors"]:
         counts["coverage"] = "partial"
     elif not counts["entries"]:
         counts["coverage"] = "missing"
-    elif counts["unreadable"] or counts["directory_errors"] or counts["unverified"]:
+    elif counts["unreadable"] or counts["unverified"]:
         counts["coverage"] = "partial"
     else:
         counts["coverage"] = "read"

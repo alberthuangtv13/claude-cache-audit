@@ -213,7 +213,34 @@ class CacheTests(unittest.TestCase):
         self.check(unreadable=3, matched=0)
         link = self.root / "link"
         link.symlink_to(self.directory)
-        self.assertEqual(audit.scan(link)["directory_errors"], 1)
+        report = audit.scan(link)
+        self.assertEqual(report["directory_errors"], 1)
+        self.assertEqual(report["coverage"], "partial")
+
+    def test_missing_vs_denied(self):
+        absent = audit.scan(self.directory / "absent")
+        self.assertEqual(absent["coverage"], "missing")
+        self.assertEqual(absent["directory_errors"], 0)
+        for error in (PermissionError, NotADirectoryError):
+            with patch.object(os, "open", side_effect=error):
+                report = audit.scan(self.directory)
+                self.assertEqual(report["directory_errors"], 1)
+                self.assertEqual(report["coverage"], "partial")
+        with patch.object(audit, "cache_files", side_effect=FileNotFoundError):
+            self.assertEqual(audit.scan(self.directory)["coverage"], "partial")
+
+    def test_unsupported_systems(self):
+        import subprocess
+        for script in ("audit.py", "hosts.py"):
+            path = Path(audit.__file__).with_name(script)
+            for platform in ("linux", "win32"):
+                result = subprocess.run([sys.executable, "-IB", "-c",
+                    "import runpy, sys; sys.platform=sys.argv[1]; runpy.run_path(sys.argv[2])",
+                    platform, str(path)], capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("macOS", result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+                self.assertFalse(result.stdout)
 
     def test_profile_scope(self):
         desktop = self.directory / "Cache.noindex" / "Cache_Data"

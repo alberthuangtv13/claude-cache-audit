@@ -1,4 +1,10 @@
 """Optional macOS hosts-file control. Separate from the read-only HTTP cache scanner."""
+import sys
+
+if sys.platform != "darwin":
+    print("This tool supports macOS only.", file=sys.stderr)
+    sys.exit(2)
+
 import argparse
 import fcntl
 import os
@@ -6,7 +12,6 @@ from pathlib import Path
 import socket
 import stat
 import subprocess
-import sys
 import tempfile
 
 HOSTS = Path("/private/etc/hosts")
@@ -121,20 +126,26 @@ def install(path, source, before, after):
         source.seek(0)
         if source.read(LIMIT + 1) != before or signature(path.lstat()) != snapshot:
             raise Refuse("Hosts file changed during preparation. Retry after review.")
-        os.replace(staged, path)
-        replaced = True
+        # Keep both inodes locked until the new contents have been checked.
+        with staged.open("rb") as replacement:
+            fcntl.flock(replacement, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            os.replace(staged, path)
+            replaced = True
+            sync_directory(path.parent)
+            with read_source(path, info.st_uid) as current:
+                if current.read(LIMIT + 1) != after:
+                    raise Refuse("The file changed after replacement. Check the backup and current file.")
     finally:
-        staged.unlink(missing_ok=True)
-        # If interrupted around rename, retain the backup when the old inode is gone.
-        if not replaced and os.path.samestat(path.lstat(), info):
-            backup.unlink(missing_ok=True)
-            folder.rmdir()
-        else:
-            print("Private backup:", backup, flush=True)
-    sync_directory(path.parent)
-    with read_source(path, info.st_uid) as current:
-        if current.read(LIMIT + 1) != after:
-            raise Refuse("The file changed after replacement. Check the backup and current file.")
+        try:
+            staged.unlink(missing_ok=True)
+            # An interrupted rename may have succeeded before replaced was set.
+            if not replaced and os.path.samestat(path.lstat(), info):
+                backup.unlink(missing_ok=True)
+                folder.rmdir()
+            else:
+                print("Private backup:", backup, flush=True)
+        except OSError:
+            print("Private cleanup incomplete. Check backup location:", backup, file=sys.stderr)
 
 
 def change(path, action, apply, owner):
@@ -202,8 +213,6 @@ def main():
     parser.add_argument("--apply", action="store_true",
                         help="write the exact block or remove it, with an administrator backup")
     args = parser.parse_args()
-    if sys.platform != "darwin":
-        parser.exit(2, "This command supports macOS only.\n")
     if args.apply:
         if args.action not in ("block", "unblock"):
             parser.exit(2, "--apply requires block or unblock.\n")

@@ -17,6 +17,10 @@ The scanner prints counts. It does not open Claude, contact a server, read your 
 - **iPhone:** Go to Settings → Privacy & Security → App Privacy Report. If it was off, turn it on and use Claude normally. Under App Network Activity, select Claude if listed. [Apple explains](https://support.apple.com/en-us/102188) that this covers up to seven days after enabling it, including connections made by content inside apps. One [iPhone user](https://www.reddit.com/r/Anthropic/comments/1ywqa0v/claude_on_ios_is_contacting_sift_science_fraud/) reported seeing `api3.siftscience.com`. A domain entry cannot reveal the request body. No matching entry is inconclusive.
 - **Android:** Use [Privacy dashboard](https://support.google.com/android/answer/13530434?hl=en) to review permission use, such as camera and microphone access. It does not provide the same domain log. Review Claude's permissions and disable any you do not need.
 
+**A controlled iPhone check.** If App Privacy Report is already on, leave it on. Turning it off clears its history. Note the time and existing entries for Claude. Send a harmless text-only prompt without opening links, using voice or uploading files. Recheck Claude under App Network Activity and Data & Sensor Access. Repeat separately for ChatGPT if installed. Compare any microphone, camera, contacts, photos or location access with what you actually did. Review unexpected permissions under Settings → Privacy & Security.
+
+Keep the full report and any exports private. If you need help, share only the app name, relevant public domain and approximate time. Skip personal or internal domains. No proxy, certificate, VPN profile or third-party scanner is needed. A new connection is a lead for review. Its timing alone cannot identify the payload or purpose.
+
 This tool reads Mac caches only. A [public phone comparison](https://x.com/Eito_Miyamura/status/2138419657304686950) reports Sift on mobile. Its screenshot labels the URL and title finding as web traffic. It does not show that either mobile app sent chat contents.
 
 **Avoid fake fixes.** [Malicious replies to Claude Code and Codex issues](https://www.bleepingcomputer.com/news/security/fake-fixes-in-openai-codex-claude-code-github-issues-push-malware/) have offered commands disguised as troubleshooting. Do not paste a command from a reply into a terminal or an agent. No browser extension, proxy certificate, skill or login is needed for this check.
@@ -35,7 +39,7 @@ This cache scanner cannot test terminal telemetry. Check [Anthropic’s data usa
 
 ## Run the scanner
 
-Use Python 3.9.2 or newer on macOS. Prefer a supported, up-to-date Python. No packages or administrator privileges are needed. Review [audit.py](audit.py) first. From this folder, run the Desktop check.
+Use Python 3.9.2 or newer on macOS. Both scripts exit with status 2 on other operating systems. Prefer a supported, up-to-date Python. No packages or administrator privileges are needed. Review [audit.py](audit.py) first. From this folder, run the Desktop check.
 
 ```sh
 python3 -I -B audit.py
@@ -59,7 +63,7 @@ Use a trusted local directory, outside this repository. Close the app first if c
 
 ## Read the results
 
-Start with **coverage** for each source. `missing` means no entries were available. `partial` means a directory, file or candidate response could not be fully checked. Known unsupported cache formats and skipped links also trigger this status, even when no entries could be read. `read` means at least one entry was examined without these errors in the discovered caches. It says nothing about files already evicted, unsupported stores or undiscovered profiles. Exit code 0 means all selected sources returned `read`, even if matches were found. Exit code 2 indicates limited coverage or invalid arguments. Code 1 indicates an unexpected failure and 130 indicates an interruption.
+Start with **coverage** for each source. `missing` means the root was absent or no entries were found without a reported error. Access denials and symlinked cache roots give `partial` even when zero entries were read. `partial` means a directory, file or candidate response could not be fully checked. Known unsupported cache formats and skipped links also trigger this status, even when no entries could be read. `read` means at least one entry was examined without these errors in the discovered caches. It says nothing about files already evicted, unsupported stores or undiscovered profiles. Exit code 0 means all selected sources returned `read`, even if matches were found. Exit code 2 indicates limited coverage or invalid arguments. Code 1 indicates an unexpected failure and 130 indicates an interruption.
 
 | Count | Interpretation |
 | --- | --- |
@@ -134,7 +138,7 @@ Both are read-only. Status checks the managed section on disk. Preview prints th
 sudo /usr/bin/python3 -I -B -S hosts.py block --apply
 ```
 
-Each edit keeps a local backup in a new private directory beside the hosts file. Save the printed path privately. Backups can contain sensitive local names. The tool takes an advisory lock, stages the change, checks the original again and replaces it atomically. Other editors can ignore the lock. Avoid concurrent edits. If you see an error, check status before retrying.
+Each edit keeps a local backup in a new private directory beside the hosts file. Save the printed path privately. Backups can contain sensitive local names. The tool takes an advisory lock, stages the change, checks the original again and replaces it atomically. It locks both files through verification. The DNS cache refresh happens after the locks are released. Other editors can ignore the lock. Avoid concurrent edits. If you see an error, check status before retrying.
 
 ### Verify and undo
 

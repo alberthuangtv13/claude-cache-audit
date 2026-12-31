@@ -197,6 +197,27 @@ class HostsTests(unittest.TestCase):
         self.assertEqual(self.file.read_bytes(), BASE)
         self.assertEqual(list(self.folder.iterdir()), [self.file])
 
+    def test_new_file_locked_during_replacement(self):
+        replace = os.replace
+
+        def verify_lock(src, dest):
+            replace(src, dest)
+            with self.assertRaises(BlockingIOError):
+                self.change("unblock")
+
+        with patch.object(os, "replace", side_effect=verify_lock):
+            self.assertTrue(self.change())
+        self.assertTrue(self.change("unblock"))
+
+    def test_cleanup_failure_preserves_original_error(self):
+        with patch.object(os, "replace", side_effect=OSError("initial")), \
+                patch.object(Path, "rmdir", side_effect=OSError("cleanup")), \
+                contextlib.redirect_stderr(self.out):
+            with self.assertRaisesRegex(OSError, "initial"):
+                self.change()
+        self.assertEqual(self.file.read_bytes(), BASE)
+        self.assertIn("cleanup", self.out.getvalue())
+
     def test_interruption_after_replace_keeps_backup(self):
         replace = os.replace
 
