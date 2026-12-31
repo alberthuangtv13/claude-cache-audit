@@ -1,0 +1,137 @@
+# Claude Cache Audit
+
+A local Python check for Sift-style page requests in the HTTP cache of Claude Desktop or Google Chrome on macOS. It separates a saved script URL from a page request with a matching cached response. **Keep your cache private.** A single request URL can contain a page title, a conversation link and persistent identifiers.
+
+The scanner prints counts. It does not open Claude, contact a server, read your account configuration, query cookies, install anything or delete data. This is an independent tool with a narrow scope. It cannot tell you whether you were in a particular experiment.
+
+[Run the scanner](#run-the-scanner) | [Read the results](#read-the-results) | [Optional blocking](#optional-blocking-on-macos)
+
+## Run the scanner
+
+Use Python 3.9.2 or newer on macOS. Prefer a supported, up-to-date Python. No packages or administrator privileges are needed. Review [audit.py](audit.py) first. From this folder, run the Desktop check.
+
+```sh
+python3 -I -B audit.py
+```
+
+To include Google Chrome, use the next command. This reads HTTP cache keys across local Default and numbered profiles, including keys unrelated to Claude. Only use it on profiles you have permission to inspect.
+
+```sh
+python3 -I -B audit.py --chrome
+```
+
+To examine just one existing directory of Chromium `*_0` files, use `--cache-dir` with its local path. The following example selects the usual Desktop main cache. It omits partitions. Some installations use `Cache/Cache_Data` instead. Add `--json` to any run for structured counts.
+
+```sh
+python3 -I -B audit.py --cache-dir "$HOME/Library/Application Support/Claude/Cache.noindex/Cache_Data" --json
+```
+
+Use a trusted local directory, outside this repository. Close the app first if convenient. A running app can change entries during a scan. If macOS denies access, treat those results as incomplete. Do not disable system protections to run this check.
+
+## Read the results
+
+Start with **coverage** for each source. `missing` means no entries were available. `partial` means a directory, file or candidate response could not be fully checked. Known unsupported cache formats and skipped links also trigger this status, even when no entries could be read. `read` means at least one entry was examined without these errors in the discovered caches. It says nothing about files already evicted, unsupported stores or undiscovered profiles. Exit code 0 means all selected sources returned `read`, even if matches were found. Exit code 2 indicates limited coverage or invalid arguments. Code 1 indicates an unexpected failure and 130 indicates an interruption.
+
+| Count | Interpretation |
+| --- | --- |
+| All keys naming s-cdn.anthropic.com | Counts every parsed request for the exact hostname, even if the paths or field names have changed. Some requests may be unrelated. |
+| Script URLs | A cache key names a known Sift script path. This alone cannot show execution or a page report. |
+| Page-view candidates | A URL has the observed group of query fields and points back to a Claude or Anthropic page. |
+| Different host | The request key names a destination other than `s-cdn.anthropic.com`. This is shown for all candidates and again for the checked subset. Another service could use similar fields. |
+| Without a matching response | The response was incomplete, damaged or outside the supported format. Compressed GIFs, missing checksums and unsupported metadata versions count here. |
+| Checked 200 and 1x1 GIF signature | The cache pairs the request key with a successful HTTP status and a one-pixel GIF signature. Stronger evidence than a script reference alone. |
+| Conversation path | The page field of a checked match resembles an individual chat route. It says nothing about message content. |
+| Unfamiliar or blank title | The title differs from a short English list of standard screens. Translations and new screens also count. |
+| Missing or empty ui | The user identifier field is absent or blank. Other fields can still identify a device. |
+| Repeated ui | Number of checked entries in that source sharing a nonempty identifier with another checked entry on the same host. The tool cannot tell whose identifier it is. |
+
+For example, a **synthetic** result with two script URLs, three candidates, one unverified response and two checked responses represents two matching records. Do not add the script count to the response count. The detail rows can overlap.
+
+**Zero matches cannot rule out data collection.** The scanner cannot see POST bodies, deleted history, live network traffic, uncached requests or other clients. A cache record cannot establish who ultimately received data, when a script ran, whether the server retained anything or what a current release does. A cache file's modification time can reflect a rewrite.
+
+## How it works
+
+- The default search starts under `~/Library/Application Support/Claude`. Chrome support is limited to `~/Library/Caches/Google/Chrome`. The scanner checks selected cache, partition and storage directories. It checks both flat cache directories and `Cache_Data` folders. It skips symlinks encountered during discovery. A standard `Cache` alias to a sibling `Cache.noindex` folder is counted only through the real folder. It ignores compiled JavaScript caches and browser history databases.
+- It reads Chromium Simple Cache v5 keys with a 1 MiB limit. It expects Chromium's [HTTP cache key prefix](https://github.com/chromium/chromium/blob/main/net/http/http_cache.cc) and checks the isolation fields in supported partitioned keys. Other key layouts are reported as unsupported. Script matches require the exact host `s-cdn.anthropic.com` and either `/s.js` or a versioned path such as `/js/s-123.js`.
+- It looks for the fields `t`, `u`, `uu`, `S`, `ua` and `bk` together. Known script paths are excluded from this check. The page in `u` must be on `claude.ai`, `claude.com`, `anthropic.com` or a subdomain. It checks hostname boundaries and considers other destinations without displaying them. Changed field names or encodings can evade this pattern.
+- The account field `ui` is optional. The login request in [LiteLoaderCC's comparison](https://github.com/LiteLoaderCC/claude-risk-control-report) lacked this field. A second request after sign-in included it.
+- For candidates up to 16 MiB, it checks both stream trailers, the two CRCs and the stored SHA-256 of the key. It reads the version 3 HTTP response status from the serialized header block and checks the GIF signature, logical dimensions and trailer. These checks detect many corrupt records. They cannot authenticate a cache, validate an entire image or prove a server's identity.
+- Equality comparisons use temporary in-memory digests. No raw values, hashes, file paths or timestamps are in the report. Counts themselves can reveal usage. Inspect any output before sharing. Never post cache files, raw URLs, account files, cookies, logs or screenshots of your terminal history. Use fabricated examples for bug reports.
+
+## Optional blocking on macOS
+
+The [separate hosts utility](hosts.py) is optional. The scanner never calls it. You do not need to run a scan to use it.
+
+**This change affects every user and app on this Mac.** Only these three exact names are included. There are no wildcards. The scanner looks for the page-request pattern described above. It does not measure Segment activity.
+
+| Host | Reason for inclusion |
+| --- | --- |
+| `s-cdn.anthropic.com` | Sift scripts and page requests. Anthropic lists this host for Desktop. Blocking it may interfere with sign-in or fraud checks. |
+| `a-api.anthropic.com` | Segment analytics requests in [reported client traffic](https://github.com/mkornreich/llm-desktop-electron/blob/main/docs/ANTHROPIC_ENDPOINTS.md). |
+| `a-cdn.anthropic.com` | Segment settings and scripts in the same report. |
+
+These rules change name resolution for new connections. Existing connections, custom DNS and remote proxies may bypass them. Cached code can still run. The rules do not filter shared services such as `api.anthropic.com` or delete any data. Some clients may treat the replacement addresses as local destinations. Avoid this option if you run local web services on ports 80 or 443, and never bypass certificate warnings.
+
+### Check and preview
+
+Run these commands from the reviewed source directory on a Mac you administer. If another utility manages your hosts file, avoid combining its rules with this one. The administrator commands require Apple's Xcode Command Line Tools or Xcode with Python 3.9.2 or newer available through `/usr/bin/python3`. Avoid running a user-writable Python interpreter as root.
+
+```sh
+python3 -I -B hosts.py status
+python3 -I -B hosts.py block
+```
+
+Both are read-only. Status checks the managed section on disk. Preview prints the six proposed address mappings, never the rest of the hosts file. If the same block is already installed, it reports that and does nothing. If any target has a separate entry, or the marked section is damaged, it refuses the edit.
+
+### Apply after review
+
+**Read [hosts.py](hosts.py) before running it as administrator.** Use a trusted local copy in a directory that other users cannot edit. Do not pipe a download into a privileged shell. This explicit command changes `/private/etc/hosts` and requests a cache flush through `dscacheutil`. Do not run the scanner or tests with sudo.
+
+```sh
+sudo /usr/bin/python3 -I -B -S hosts.py block --apply
+```
+
+Each edit keeps a local backup in a new private directory beside the hosts file. Save the printed path privately. Backups can contain sensitive local names. The tool takes an advisory lock, stages the change, checks the original again and replaces it atomically. Other editors can ignore the lock. Avoid concurrent edits. If you see an error, check status before retrying.
+
+### Verify and undo
+
+```sh
+python3 -I -B hosts.py verify
+```
+
+Verify asks the system resolver for the three names. This may send DNS queries if the names are unblocked. It does not open connections to the services. Success requires both `0.0.0.0` and `::` and no other addresses for all three names. A disabled address family or a stale cache can cause an incomplete result. This check cannot tell whether a particular app uses a proxy or its own Secure DNS.
+
+Restart affected apps when convenient and test your usual sign-in and a normal Claude Code request. To reverse the change, preview removal first.
+
+```sh
+python3 -I -B hosts.py unblock
+```
+
+After checking the preview, apply removal and check the file status.
+
+```sh
+sudo /usr/bin/python3 -I -B -S hosts.py unblock --apply
+python3 -I -B hosts.py status
+```
+
+Removal deletes only the intact marked section. It preserves unrelated edits made since installation. Removing this repository alone leaves the rules in place. If a conflict prevents removal, compare the current file with the private backup and review the section between `# BEGIN Claude privacy - exact hosts` and `# END Claude privacy - exact hosts` manually. Avoid restoring a stale backup over newer edits.
+
+Backups are private files with mode `0600` inside individual `/private/etc/.claude-cache-audit-*` directories. They stay on the Mac after removal. Never move one directly over the system hosts file. Preserve the original system permissions. Once you have verified recovery, review each saved path individually before retiring an old backup.
+
+The hosts utility returns 0 for success or an unchanged state, 1 for an incomplete verification or failed operation, and 2 for invalid usage. A cache refresh error can occur after the file has changed.
+
+## Context and sources
+
+Anthropic's [fraud prevention test notice](https://support.claude.com/en/articles/19289096-removing-a-fraud-prevention-test-from-claude) describes a specific test. It does not establish the fate of separate cached Sift requests. Compare the [subprocessor list](https://trust.anthropic.com/subprocessors/), [Desktop network requirements](https://code.claude.com/docs/en/desktop#network-access-requirements) and [Claude Code network requirements](https://code.claude.com/docs/en/network-config). The model API also carries some telemetry. Blocking the entire API host breaks model access. Review the [Claude Code privacy controls](https://code.claude.com/docs/en/data-usage) separately.
+
+The field pattern draws on public reporting by [David Bellamy](https://x.com/DavidRBellamy/status/2138458339247833340) and [Luke](https://x.com/iamlukethedev/status/2138454293552542013). The parser follows Chromium's [Simple Cache layout](https://github.com/chromium/chromium/blob/main/net/disk_cache/simple/simple_entry_format.h) and [response metadata](https://github.com/chromium/chromium/blob/main/net/http/http_response_info.cc). No captured requests or third-party scripts are distributed here.
+
+Related work includes [Claude Privacy Watch](https://github.com/welcomematt78-code/claude-privacy-watch), which distinguishes cached scripts from pixel responses and offers a Sift rule, and [block-claude](https://github.com/tmanish/block-claude), a cross-platform Sift blocker. This project focuses on a small Python scanner, optional Chrome coverage, cache record integrity checks and a separate three-host control for macOS.
+
+## Test without a real profile
+
+The tests generate temporary synthetic entries. They cover response corruption, misleading hostnames, nested URLs, profile selection, missing data, file links and output redaction. The hosts tests use synthetic files and simulated resolver answers. They exercise backup, conflicts, preview, repeat runs and rollback without changing the system hosts file.
+
+```sh
+python3 -I -B -m unittest discover -s tests -v
+```

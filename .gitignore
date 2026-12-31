@@ -1,0 +1,9 @@
+# Keep this repository source-only. Add any future files by exact name.
+*
+!/.gitignore
+!/README.md
+!/audit.py
+!/hosts.py
+!/tests/
+!/tests/test_audit.py
+!/tests/test_hosts.py
