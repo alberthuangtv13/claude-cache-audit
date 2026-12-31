@@ -27,6 +27,12 @@ This tool reads Mac caches only. A [public phone comparison](https://x.com/Eito_
 
 **Checking ChatGPT or Codex?** [Codex Privacy Audit](https://github.com/alberthuangtv13/codex-privacy-audit) checks local Desktop build information, Codex analytics settings and optional Git workspace exposure on macOS. It cannot establish whether a diff was uploaded.
 
+## What about Claude Code in a terminal or T3?
+
+A [video circulating on X](https://x.com/mark_k/status/2138677879877554253) raises a separate question about Claude Code. In the signed macOS 2.1.353 executable we found frustration-related phrases and field names such as `user_satisfaction_counts`, `has_env_file` and `has_secrets_manager_refs`. The two instructions we found about withholding a notice concerned outdated usage limits. The strings alone do not show whether an event fired, what left a computer or whether any secret values were read.
+
+This cache scanner cannot test terminal telemetry. Check [Anthropic’s data usage controls](https://code.claude.com/docs/en/data-usage) for your client. Avoid replacement binaries, ZIP files and “verification” scripts offered in replies.
+
 ## Run the scanner
 
 Use Python 3.9.2 or newer on macOS. Prefer a supported, up-to-date Python. No packages or administrator privileges are needed. Review [audit.py](audit.py) first. From this folder, run the Desktop check.
