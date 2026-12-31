@@ -4,6 +4,23 @@ A local Python check for Sift-style page requests in Claude Desktop and selected
 
 The scanner prints counts. It does not open Claude, contact a server, read your account configuration, query cookies, install anything or delete data. It checks saved HTTP records. It cannot tell you whether you were in a particular experiment or whether tracking is active now.
 
+## If you already use Claude
+
+1. Update from [Anthropic's download page](https://claude.com/download) or the official mobile store. You can do this without running this scanner.
+2. On a Mac, start with the [read-only check](#run-the-scanner). Keep the results private. A new installation or a cleared cache may have little evidence.
+3. Skip the optional hosts changes unless you understand their system-wide effects. They can interfere with sign-in and do not protect a separate phone.
+
+### What about iPhone and Android?
+
+[Anthropic's device-test notice](https://support.claude.com/en/articles/19289096-removing-a-fraud-prevention-test-from-claude) says both mobile apps included code for a similar fraud-prevention test. The company says it disabled the tests and is deleting associated data. This disclosure does not establish that every device participated or that separate Sift traffic stopped.
+
+- **iPhone:** Go to Settings → Privacy & Security → App Privacy Report. If it was off, turn it on and use Claude normally. Under App Network Activity, select Claude if listed. [Apple explains](https://support.apple.com/en-us/102188) that this covers up to seven days after enabling it, including connections made by content inside apps. One [iPhone user](https://www.reddit.com/r/Anthropic/comments/1ywqa0v/claude_on_ios_is_contacting_sift_science_fraud/) reported seeing `api3.siftscience.com`. A domain entry cannot reveal the request body. No matching entry is inconclusive.
+- **Android:** Use [Privacy dashboard](https://support.google.com/android/answer/13530434?hl=en) to review permission use, such as camera and microphone access. It does not provide the same domain log. Review Claude's permissions and disable any you do not need.
+
+This tool reads Mac caches only. A [public phone comparison](https://x.com/Eito_Miyamura/status/2138419657304686950) reports Sift on mobile. Its screenshot labels the URL and title finding as web traffic. It does not show that either mobile app sent chat contents.
+
+**Avoid fake fixes.** [Malicious replies to Claude Code and Codex issues](https://www.bleepingcomputer.com/news/security/fake-fixes-in-openai-codex-claude-code-github-issues-push-malware/) have offered commands disguised as troubleshooting. Do not paste a command from a reply into a terminal or an agent. No browser extension, proxy certificate, skill or login is needed for this check.
+
 **Already ran the first version?** Download the latest scanner and rerun it to include Claude Code session URLs in the conversation count. The original version included matching requests in the overall total but missed these paths in the subtotal. A Code page in a browser or Desktop cache does not identify the terminal client or T3 as the sender.
 
 [Run the scanner](#run-the-scanner) | [Read the results](#read-the-results) | [Optional blocking](#optional-blocking-on-macos)
